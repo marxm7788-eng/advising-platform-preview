@@ -38,7 +38,7 @@
     el.innerHTML = `<div class="card"><div class="card-header"><div class="fw-extrabold">تقديم طلب جديد</div></div><div class="card-body">
       <form id="ss-form" onsubmit="StudentServices.submit(event)" novalidate>
         <div class="grid-2">
-          ${field('الاسم رباعي', true, `<input class="form-control" name="name" value="${esc(d.name)}" placeholder="اكتب الاسم بالكامل">`)}
+          ${field('الاسم الرباعي', true, `<input class="form-control" name="name" value="${esc(d.name)}" placeholder="اكتب الاسم بالكامل">`)}
           ${field('صفة مقدم الطلب', true, `<select class="form-control" name="kind" onchange="StudentServices.kindChange(this.value)"><option value="">اختر</option><option value="student" ${d.kind === 'student' ? 'selected' : ''}>طالب حالي</option><option value="graduate" ${grad ? 'selected' : ''}>خريج</option></select>`)}
           ${field('المستوى الدراسي', false, `<select class="form-control" name="level"><option value="">اختر المستوى</option>${LEVELS.map(l => `<option ${d.level === l ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}
           ${field('الساعات المجتازة', true, `<input class="form-control" name="hours" type="number" min="0" value="${esc(d.hours)}" placeholder="اكتب عدد الساعات التي اجتزتها">`, 'الساعات المجتازة بنجاح حتى الآن.')}
@@ -65,7 +65,7 @@
   function submit(ev) {
     ev.preventDefault(); draft = collect(); const d = draft;
     const bad = (m, n) => { toast(m, 'err'); const el = document.querySelector(`#ss-form [name="${n}"]`); if (el) el.focus(); };
-    if (d.name.split(/\s+/).filter(Boolean).length < 3) return bad('اكتب الاسم رباعي', 'name');
+    if (d.name.split(/\s+/).filter(Boolean).length < 3) return bad('اكتب الاسم الرباعي', 'name');
     if (!d.kind) return bad('اختر صفة مقدم الطلب', 'kind');
     if (d.hours === '' || Number(d.hours) < 0) return bad('اكتب عدد الساعات المجتازة', 'hours');
     if (!d.program) return bad('اكتب اسم البرنامج', 'program');

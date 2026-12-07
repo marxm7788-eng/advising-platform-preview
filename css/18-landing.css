@@ -303,7 +303,7 @@
   min-height: 48px;
 }
 .login-panel .form-control:focus {
-  outline: none; border-color: #3b82f6;
+   border-color: #3b82f6;
   box-shadow: 0 0 0 3px rgba(59,130,246,.18);
 }
 .login-panel .input-icon { position: relative; }

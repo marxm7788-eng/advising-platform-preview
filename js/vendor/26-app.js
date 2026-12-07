@@ -179,8 +179,9 @@
 
   
 
+  /* لا توجد كلمة مرور مزروعة. أول دخول على حساب المدير يحدد كلمة المرور، ويُحفظ منها تجزئة فقط. */
   function getDemoUsers() {
-    return [{ username: 'admin', password: 'admin123', role: 'admin', name: 'مدير النظام' }];
+    return [{ username: 'admin', role: 'admin', name: 'مدير النظام', needs_setup: true }];
   }
 
   function ensureLocalDemoUsers() {
@@ -190,12 +191,14 @@
       if (!Array.isArray(users)) users = [];
       const retiredDemoNames = new Set(['advisor', 'affairs', 'dean', '2023001']);
       users = users.filter(u => !retiredDemoNames.has(String(u.username || '').toLowerCase()) && !retiredDemoNames.has(String(u.code || '').toLowerCase()));
+      /* إزالة كلمة المرور الافتراضية القديمة إن بقيت في بيانات متصفح سابق */
+      users.forEach(u => { if (String(u.username || '').toLowerCase() === 'admin' && u.password === 'admin123') { delete u.password; } });
       const demo = getDemoUsers()[0];
       const admin = users.find(u => String(u.username || '').toLowerCase() === 'admin');
       if (admin) {
         admin.role = 'admin';
         admin.name = admin.name || demo.name;
-        if (!admin.password) admin.password = demo.password;
+        if (!admin.password_hash && !admin.password) admin.needs_setup = true;
       } else users.unshift(Object.assign({}, demo));
       save('users', users);
     } catch (e) {
@@ -376,13 +379,37 @@
     setButtonLoading(button, true, 'جاري التحقق');
     await new Promise(resolve => window.setTimeout(resolve, 180));
     let user = null;
+    let firstRunTooShort = false;
     try {
       if (window.FOS_MODE === 'local') {
         ensureLocalDemoUsers();
         const users = load('users', []);
-        user = users.find(function (x) {
-          return String(x.username || '').toLowerCase() === u.toLowerCase() && String(x.password) === String(p) && x.is_active !== false;
+        const found = users.find(function (x) {
+          return String(x.username || '').toLowerCase() === u.toLowerCase() && x.is_active !== false;
         }) || null;
+        if (found && found.role === 'admin' && !found.password_hash && !found.password) {
+          /* أول تشغيل: كلمة المرور التي تُدخلها الآن تصبح كلمة مرور المدير */
+          if (p.length >= 8) {
+            found.password_hash = await FOSSecurity.hashPassword(p);
+            delete found.password;
+            delete found.needs_setup;
+            save('users', users);
+            user = found;
+            toast('تم تعيين كلمة مرور المدير. احتفظ بها في مكان آمن.');
+          } else {
+            firstRunTooShort = true;
+          }
+        } else if (found) {
+          const check = await FOSSecurity.verifyPassword(p, found.password_hash || found.password);
+          if (check.ok) {
+            user = found;
+            if (check.needsUpgrade) {
+              found.password_hash = await FOSSecurity.hashPassword(p);
+              delete found.password;
+              save('users', users);
+            }
+          }
+        }
       } else {
         if (!(window.DB && DB.isOnline && DB.isOnline())) {
           toast('تعذر الاتصال بخدمة تسجيل الدخول. لم يتم استخدام حساب محلي بديل.', 'err');
@@ -393,7 +420,8 @@
       }
     } catch (err) { console.warn(err); }
     if (!user) {
-      toast('بيانات الدخول غير صحيحة، راجع الكود وكلمة المرور', 'err');
+      if (firstRunTooShort) toast('أول تشغيل: اختر كلمة مرور للمدير من 8 أحرف على الأقل', 'err');
+      else toast('بيانات الدخول غير صحيحة، راجع الكود وكلمة المرور', 'err');
       setAuthLoading(false, 'login');
       setButtonLoading(button, false);
       return;
@@ -435,7 +463,6 @@
 
   async function handleRegister(e) {
     e.preventDefault();
-    if (window.FOS_MODE === 'local') return toast('إنشاء حسابات الطلاب يتطلب تفعيل المصادقة الرسمية؛ حساب العرض المحلي مخصص لمدير النظام فقط.', 'err');
     const name = document.getElementById('reg-name').value.trim();
     const code = document.getElementById('reg-code').value.trim();
     const password = document.getElementById('reg-password').value;
@@ -452,7 +479,8 @@
     }
     if (!/^\d{4,}$/.test(code)) return toast('كود الطالب يجب أن يكون أرقاماً (4 على الأقل)', 'err');
     if (!/^01[0-9]{9}$/.test(phone)) return toast('رقم الهاتف يجب أن يكون 11 رقماً ويبدأ بـ 01', 'err');
-    if (!name) return toast('أدخل الاسم رباعي', 'err');
+    if (!name) return toast('أدخل الاسم الرباعي', 'err');
+    if (password.length < 8) return toast('كلمة المرور يجب أن تكون 8 أحرف على الأقل', 'err');
     const prog = null;
     if (window.FOS_MODE !== 'local' && !(window.DB && DB.isOnline && DB.isOnline())) return toast('خدمة التسجيل غير متاحة الآن. لم يتم حفظ بياناتك محليًا.', 'err');
     if (window.FOS_MODE !== 'local' && window.DB && DB.isOnline()) {
@@ -466,14 +494,14 @@
     const users = load('users', []);
     if (users.some(x => x.code === code || x.username === code)) return toast('كود الطالب مسجل مسبقاً', 'err');
     const nu = {
-      username: code, password, role: 'student', name, code, level, program,
+      username: code, password_hash: await FOSSecurity.hashPassword(password), role: 'student', name, code, level, program,
       dept: null,
       phone, advisor: load('assignments', {})[code] || null,
       gpa: 0, completedHours: hours, totalHours: 140, grades: []
     };
     users.push(nu);
     save('users', users);
-    /* كلمة المرور تبقى في قائمة users المحلية للتحقق فقط — ليست في الجلسة */
+    /* يُحفظ في قائمة users المحلية تجزئة كلمة المرور فقط — ليست نصاً عادياً ولا تدخل الجلسة */
     currentUser = saveSession(nu);
     toast('تم إنشاء الحساب بنجاح');
     enterApp();
@@ -517,6 +545,7 @@
   }
 
   function confirmLogout() {
+    if (window.FOSSecurity) FOSSecurity.stopIdleLogout();
     const dialog = document.getElementById('logout-confirm');
     if (dialog) dialog.hidden = true;
     document.body.classList.remove('logout-confirm-open');
@@ -542,6 +571,12 @@
   }
 
   function enterApp() {
+    /* خروج تلقائي بعد 30 دقيقة من عدم النشاط */
+    if (window.FOSSecurity) FOSSecurity.startIdleLogout(function () {
+      if (!currentUser) return;
+      toast('تم تسجيل خروجك تلقائياً بعد 30 دقيقة دون نشاط', 'err');
+      confirmLogout();
+    });
     document.getElementById('landing').classList.add('hidden');
     document.getElementById('app').classList.remove('hidden');
     // Admin-only presentation layer: visual changes are scoped and do not alter other roles.
@@ -633,7 +668,7 @@
       const open = g.items.some(it => it.id === activeView);
       return `<div class="nav-group${open ? ' expanded' : ''}">
         <button type="button" class="nav-group-toggle" aria-expanded="${open}" onclick="App.toggleNavGroup(this)">
-          <span class="nav-group-title">${g.title}</span><span class="nav-group-count">${g.items.length}</span><i class="fas fa-chevron-down nav-group-chevron"></i>
+          <span class="nav-group-title">${arEsc(g.title)}</span><span class="nav-group-count">${g.items.length}</span><i class="fas fa-chevron-down nav-group-chevron"></i>
         </button>
         <div class="nav-group-items">${g.items.map(it => `<button class="nav-item" data-view="${it.id}" onclick="App.navigate('${it.id}')">
         <i class="fas ${it.icon}"></i> ${it.label}
@@ -900,7 +935,8 @@ function renderStudentProfile() {
         <div class="profile-section-title"><span class="profile-section-icon"><i class="fas fa-shield-alt"></i></span><div><h3>تعديل كلمة المرور</h3><p>اكتب كلمة المرور الحالية، ثم اختر كلمة مرور جديدة قوية</p></div></div>
         <div class="profile-password-grid">
           <div class="form-group"><label for="pwd-cur">كلمة المرور الحالية</label><input type="password" class="form-control" id="pwd-cur" placeholder="أدخل كلمة المرور الحالية" autocomplete="current-password" required></div>
-          <div class="form-group"><label for="pwd-new">كلمة المرور الجديدة</label><input type="password" class="form-control" id="pwd-new" placeholder="أنشئ كلمة مرور قوية" autocomplete="new-password" required minlength="4" aria-describedby="pwd-strength-text"></div>
+          <div class="form-group"><label for="pwd-new">كلمة المرور الجديدة</label><input type="password" class="form-control" id="pwd-new" placeholder="أنشئ كلمة مرور قوية" autocomplete="new-password" required minlength="8" aria-describedby="pwd-strength-text pwd-new-hint"></div>
+          <div id="pwd-new-hint" class="form-hint">يجب ألا تقل كلمة المرور الجديدة عن 8 أحرف.</div>
           <div class="password-strength profile-password-strength"><div class="password-strength-track"><span id="pwd-strength-bar"></span></div><div class="password-strength-meta"><span id="pwd-strength-text">أدخل كلمة المرور لتقييم قوتها</span><span id="pwd-strength-percent">0%</span></div></div>
           <div class="form-group"><label for="pwd-conf">إعادة إدخال كلمة المرور الجديدة</label><input type="password" class="form-control" id="pwd-conf" placeholder="أعد إدخال كلمة المرور الجديدة" autocomplete="new-password" required><div id="pwd-match-text" class="password-match-text" aria-live="polite">أعد كتابة كلمة المرور للتأكيد</div></div>
         </div>
@@ -1246,7 +1282,7 @@ function renderStudentProfile() {
           <div class="form-group mb-0"><label>القسم / النوع</label>
             <select class="form-control" id="sp-section" onchange="App.spOnFilter('section')">
               <option value="">الكل</option>
-              ${sections.map(s => `<option value="${s.id}" ${_spState.section===s.id?'selected':''}>${s.name}</option>`).join('')}
+              ${sections.map(s => `<option value="${s.id}" ${_spState.section===s.id?'selected':''}>${arEsc(s.name)}</option>`).join('')}
             </select>
           </div>
           <div class="form-group mb-0"><label>البرنامج</label>
@@ -2141,7 +2177,7 @@ ${coverPage}${pages}
                   <div class="sp-opt-top">
                     <span class="sp-opt-or">${oi === 0 ? 'خيار' : 'أو'}</span>
                     <button type="button" class="sp-code" onclick="App.spShowCourse('${safe}', '${pname}')">${o.code}</button>
-                    <span class="sp-name" onclick="App.spShowCourse('${safe}', '${pname}')">${o.name}</span>
+                    <span class="sp-name" onclick="App.spShowCourse('${safe}', '${pname}')">${arEsc(o.name)}</span>
                     <span class="sp-hours">${o.hours} س</span>
                   </div>
                   <div class="sp-opt-rels">
@@ -2166,7 +2202,7 @@ ${coverPage}${pages}
             <div class="sp-cc-main">
               <button type="button" class="sp-code" onclick="App.spShowCourse('${safe}', '${pname}')">${it.code}</button>
               <div class="sp-cc-info">
-                <div class="sp-name" onclick="App.spShowCourse('${safe}', '${pname}')">${it.name}</div>
+                <div class="sp-name" onclick="App.spShowCourse('${safe}', '${pname}')">${arEsc(it.name)}</div>
                 <div class="sp-cc-tags">
                   <span class="badge ${ty.cls}">${ty.label}</span>
                   <span class="sp-hours-pill">${it.hours} ساعة</span>
@@ -2390,7 +2426,7 @@ ${coverPage}${pages}
         const safe = String(c.code).replace(/'/g, "\\'");
         return `<div class="sp-course-card" onclick="App.spShowCourse('${safe}', '${programName}')">
           <div class="cc">${c.code}</div>
-          <div class="cn">${c.name}</div>
+          <div class="cn">${arEsc(c.name)}</div>
           <div class="cm">${c.hours} ساعات · ${ty.label}</div>
         </div>`;
       };
@@ -2425,7 +2461,7 @@ ${coverPage}${pages}
           <div class="hd">
             <div>
               <div style="font-family:ui-monospace,Menlo,monospace;font-size:.85rem;opacity:.85;margin-bottom:.25rem">${c.code}</div>
-              <div style="font-size:1.15rem;font-weight:800">${c.name}</div>
+              <div style="font-size:1.15rem;font-weight:800">${arEsc(c.name)}</div>
             </div>
             <button type="button" class="btn btn-sm" style="background:rgba(255,255,255,.15);color:#fff;border:0" onclick="App.spCloseDetail()"><i class="fas fa-times"></i></button>
           </div>
@@ -2476,7 +2512,7 @@ ${coverPage}${pages}
         const arrow = i < nodes.length - 1 ? '<div class="sp-path-arrow"><i class="fas fa-chevron-down"></i></div>' : '';
         return `<div class="sp-path-node ${cls}" onclick="App.spShowCourse('${safe}', '${c.program}')">
           <div class="pc">${n.code}</div>
-          <div class="pn">${n.name}</div>
+          <div class="pn">${arEsc(n.name)}</div>
           <div class="text-xs text-muted">${spLevelLabel(n.level)} · ${spSemLabel(n.semester)}</div>
         </div>${arrow}`;
       }).join('');
@@ -2915,7 +2951,7 @@ ${coverPage}${pages}
       html += `<section class="forms-category ${isAdvising ? 'forms-category-primary' : ''}" style="--category-delay:${gi * 90}ms">
         <button type="button" class="forms-category-toggle ${isAdvising ? 'is-open' : ''}" aria-expanded="${isAdvising ? 'true' : 'false'}" onclick="App.toggleFormsCategory('${g.key}',this)">
           <span class="forms-category-symbol"><i class="fas ${isAdvising ? 'fa-user-graduate' : 'fa-building-columns'}"></i></span>
-          <span class="forms-category-copy"><strong>${g.title}</strong><small>${isAdvising ? 'استمارات الإرشاد الأكاديمي والخدمات الطلابية' : 'الطلبات والإجراءات الخاصة بشؤون الطلاب'}</small></span>
+          <span class="forms-category-copy"><strong>${arEsc(g.title)}</strong><small>${isAdvising ? 'استمارات الإرشاد الأكاديمي والخدمات الطلابية' : 'الطلبات والإجراءات الخاصة بشؤون الطلاب'}</small></span>
           <span class="forms-category-count">${g.items.length} نموذج</span><i class="fas fa-chevron-down forms-category-chevron"></i>
         </button>
         <div class="forms-category-content ${isAdvising ? '' : 'is-collapsed'}" id="forms-category-${g.key}">
@@ -2926,7 +2962,7 @@ ${coverPage}${pages}
         return `<article class="card form-hub-card" style="--card-delay:${fi * 35}ms;--form-color:${f.color};${open ? '' : 'opacity:.55'}">
           <div class="card-body">
             <div class="form-hub-card-top"><span class="form-hub-icon"><i class="fas ${f.icon}"></i></span></div>
-            <div class="fw-extrabold mb-1">${f.nameAr}</div>
+            <div class="fw-extrabold mb-1">${arEsc(f.nameAr)}</div>
             <div class="text-xs text-muted">${f.desc}</div>
             ${!open ? '<span class="badge badge-red mt-2">مغلق حالياً</span>' : ''}
             <button type="button" class="btn btn-primary btn-sm form-hub-action" ${open ? `onclick="App.openForm('${f.id}')"` : 'disabled'}>
@@ -2978,7 +3014,7 @@ ${coverPage}${pages}
   function addDropCourseOptions(selected) {
     const courses = addDropProgramCourses();
     return `<option value="">ابحث واختر مقررًا من الخطة الدراسية</option>` + courses.map(c =>
-      `<option value="${String(c.code).replace(/"/g,'&quot;')}" data-name="${String(c.name || '').replace(/&/g,'&amp;').replace(/"/g,'&quot;')}" data-hours="${Number(c.hours)||0}" data-prereq="${String((c.prerequisites || []).join('، ')).replace(/&/g,'&amp;').replace(/"/g,'&quot;')}" ${selected === c.code ? 'selected' : ''}>${c.code} — ${c.name} (${c.hours || '—'} س)</option>`
+      `<option value="${String(c.code).replace(/"/g,'&quot;')}" data-name="${String(c.name || '').replace(/&/g,'&amp;').replace(/"/g,'&quot;')}" data-hours="${Number(c.hours)||0}" data-prereq="${String((c.prerequisites || []).join('، ')).replace(/&/g,'&amp;').replace(/"/g,'&quot;')}" ${selected === c.code ? 'selected' : ''}>${c.code} — ${arEsc(c.name)} (${c.hours || '—'} س)</option>`
     ).join('') + `<option value="__manual__">المقرر غير موجود بالقائمة — إدخال يدوي</option>`;
   }
 
@@ -3127,7 +3163,7 @@ ${coverPage}${pages}
     const section = sectionEl.value;
     const programs = (S.programs || []).filter(p => section === 'special' ? p.type === 'special' : p.type !== 'special' && p.section === section);
     const noneLabel = section === 'special' ? 'اختر البرنامج الخاص' : 'اختر البرنامج';
-    programEl.innerHTML = `<option value="">${noneLabel}</option>` + (section && section !== 'special' ? `<option value="__unbranched__">${section === 'biological' ? 'العلوم البيولوجية' : section === 'physical' ? 'العلوم الفيزيائية' : 'العلوم الجيولوجية'} — قسم عام</option>` : '') + programs.map(p => `<option value="${String(p.id).replace(/"/g,'&quot;')}">${p.nameAr}</option>`).join('');
+    programEl.innerHTML = `<option value="">${noneLabel}</option>` + (section && section !== 'special' ? `<option value="__unbranched__">${section === 'biological' ? 'العلوم البيولوجية' : section === 'physical' ? 'العلوم الفيزيائية' : 'العلوم الجيولوجية'} — قسم عام</option>` : '') + programs.map(p => `<option value="${String(p.id).replace(/"/g,'&quot;')}">${arEsc(p.nameAr)}</option>`).join('');
     programEl.required = true;
     updateAddDropProgramVisibility();
   }
@@ -3433,7 +3469,7 @@ ${coverPage}${pages}
     const year = '2026-2027';
     root.innerHTML = `<div id="academic-request-wizard" class="ad-wizard ar-request-wizard">
       <button type="button" class="btn btn-sm btn-outline mb-3" onclick="App.navigate('forms-list')"><i class="fas fa-arrow-right"></i> العودة للنماذج</button>
-      <header class="ad-form-header"><div class="ad-header-mark"><i class="fas ${def.icon}"></i></div><div><span class="ad-eyebrow">وحدة الإرشاد الأكاديمي والخدمات الطلابية</span><h2>${def.title}</h2><p>كلية العلوم – جامعة سوهاج</p></div></header>
+      <header class="ad-form-header"><div class="ad-header-mark"><i class="fas ${def.icon}"></i></div><div><span class="ad-eyebrow">وحدة الإرشاد الأكاديمي والخدمات الطلابية</span><h2>${arEsc(def.title)}</h2><p>كلية العلوم – جامعة سوهاج</p></div></header>
       <div class="ad-progress-shell"><div class="ad-progress-track"><span class="ad-progress-fill" id="ar-progress-fill"></span></div><div class="ad-progress-steps ad-progress-four"><div data-ar-progress="1" class="is-current"><span>1</span><small>التعليمات والإقرار</small></div><div data-ar-progress="2"><span>2</span><small>البيانات الأكاديمية</small></div><div data-ar-progress="3"><span>3</span><small>${type==='concurrent'?'المقررات المطلوبة':'تفاصيل الطلب'}</small></div><div data-ar-progress="4"><span>4</span><small>مراجعة الطلب</small></div></div></div>
       <section data-ar-step="1" class="ad-step-panel"><div class="ad-section-title"><span class="ad-section-icon"><i class="fas fa-book-open"></i></span><div><h3>${type==='concurrent'?'تعليمات وضوابط تسجيل المقررات المتزامنة':type==='increase'?'ضوابط زيادة العبء الدراسي':'ضوابط تحسين المعدل الأكاديمي'}</h3><p>يرجى قراءة التعليمات قبل استكمال الطلب</p></div></div>
         <div class="ad-intro-note"><i class="fas fa-info-circle"></i><p>${def.intro}</p></div>
@@ -3510,9 +3546,9 @@ ${coverPage}${pages}
   }
   function academicRequestRemoveRow(id){academicRequestRows=academicRequestRows.filter(r=>r.id!==id);const tr=document.querySelector(`#ar-course-rows tr[data-row-id="${id}"]`);if(tr)tr.remove();document.querySelectorAll('#ar-course-rows tr').forEach((tr,i)=>tr.cells[0].textContent=String(i+1));academicRequestUpdateTotals();}
   function academicRequestUpdateTotals(){const total=academicRequestRows.reduce((n,r)=>n+Number(r.hours||0),0);const el=document.getElementById('ar-total-hours');if(el)el.textContent='إجمالي الساعات: '+total;}
-  function academicRequestBuildReview(){const d=academicRequestStudentData();const def=academicRequestDefinitions[currentFormType];const total=academicRequestRows.reduce((n,r)=>n+Number(r.hours||0),0);const rows=academicRequestRows.map((r,i)=>`<tr><td>${i+1}</td><td>${arEsc(r.name)}</td><td>${arEsc(r.code)}</td><td>${r.hours}</td>${currentFormType==='concurrent'?`<td>${arEsc(r.prerequisites||'—')}</td><td>تحتاج إلى مراجعة</td>`:''}</tr>`).join('');const kind=document.getElementById('ar-increase-kind');const more=currentFormType==='increase'?`<p><b>نوع الزيادة:</b> ${arEsc(kind?.selectedOptions[0]?.textContent||'—')}</p>`:currentFormType==='gpa'?`<p><b>الحد الأقصى:</b> 12 ساعة معتمدة — <b>المختار:</b> ${total} ساعة</p>`:'';const box=document.getElementById('ar-review-summary');if(box)box.innerHTML=`<div class="ad-review-card"><h4>بيانات الطالب</h4><p><b>الاسم:</b> ${arEsc(d.name)}　 <b>الكود:</b> ${arEsc(d.code)}</p><p><b>المستوى:</b> ${arEsc(document.getElementById('ar-level')?.value)}　 <b>البرنامج:</b> ${arEsc(d.program||'غير متاح')}</p><p><b>العام:</b> ${arEsc(document.getElementById('ar-year')?.value)}　 <b>الفصل:</b> ${arEsc(document.getElementById('ar-semester')?.value)}</p>${more}<h4 class="mt-3">المقررات</h4><div class="table-responsive"><table class="data"><thead><tr><th>#</th><th>المقرر</th><th>الكود</th><th>الساعات</th>${currentFormType==='concurrent'?'<th>المتطلب السابق</th><th>الحالة</th>':''}</tr></thead><tbody>${rows}</tbody></table></div><p><b>إجمالي الساعات المختارة:</b> ${total}</p><p><b>ملاحظات الطالب:</b> ${arEsc(document.getElementById('ar-student-notes')?.value||'—')}</p><p class="text-muted text-xs">سيُرسل الطلب إلى مسار المراجعة الحالي. لم يتم تنفيذ التسجيل الأكاديمي بهذه الخطوة.</p></div>`;}
+  function academicRequestBuildReview(){const d=academicRequestStudentData();const def=academicRequestDefinitions[currentFormType];const total=academicRequestRows.reduce((n,r)=>n+Number(r.hours||0),0);const rows=academicRequestRows.map((r,i)=>`<tr><td>${i+1}</td><td>${r.name}</td><td>${r.code}</td><td>${r.hours}</td>${currentFormType==='concurrent'?`<td>${arEsc(r.prerequisites||'—')}</td><td>تحتاج إلى مراجعة</td>`:''}</tr>`).join('');const kind=document.getElementById('ar-increase-kind');const more=currentFormType==='increase'?`<p><b>نوع الزيادة:</b> ${arEsc(kind?.selectedOptions[0]?.textContent||'—')}</p>`:currentFormType==='gpa'?`<p><b>الحد الأقصى:</b> 12 ساعة معتمدة — <b>المختار:</b> ${total} ساعة</p>`:'';const box=document.getElementById('ar-review-summary');if(box)box.innerHTML=`<div class="ad-review-card"><h4>بيانات الطالب</h4><p><b>الاسم:</b> ${d.name}　 <b>الكود:</b> ${d.code}</p><p><b>المستوى:</b> ${arEsc(document.getElementById('ar-level')?.value)}　 <b>البرنامج:</b> ${arEsc(d.program||'غير متاح')}</p><p><b>العام:</b> ${arEsc(document.getElementById('ar-year')?.value)}　 <b>الفصل:</b> ${arEsc(document.getElementById('ar-semester')?.value)}</p>${more}<h4 class="mt-3">المقررات</h4><div class="table-responsive"><table class="data"><thead><tr><th>#</th><th>المقرر</th><th>الكود</th><th>الساعات</th>${currentFormType==='concurrent'?'<th>المتطلب السابق</th><th>الحالة</th>':''}</tr></thead><tbody>${rows}</tbody></table></div><p><b>إجمالي الساعات المختارة:</b> ${total}</p><p><b>ملاحظات الطالب:</b> ${arEsc(document.getElementById('ar-student-notes')?.value||'—')}</p><p class="text-muted text-xs">سيُرسل الطلب إلى مسار المراجعة الحالي. لم يتم تنفيذ التسجيل الأكاديمي بهذه الخطوة.</p></div>`;}
   async function academicRequestSubmit(){if(!currentUser||currentUser.role!=='student')return toast('لا تملك صلاحية تقديم هذا الطلب','err');if(!document.getElementById('ar-final-confirm')?.checked)return toast('يرجى تأكيد الإقرار قبل الإرسال','err');const btn=document.getElementById('ar-submit');if(btn){btn.disabled=true;btn.classList.add('is-loading');}const d=academicRequestStudentData();const def=academicRequestDefinitions[currentFormType];const now=new Date().toISOString();const kind=document.getElementById('ar-increase-kind')?.value||null;const total=academicRequestRows.reduce((n,r)=>n+Number(r.hours||0),0);const notes=(document.getElementById('ar-student-notes')?.value||'').trim();const courses=academicRequestRows.map(r=>({name:r.name.trim(),code:r.code.trim(),hours:Number(r.hours),prerequisites:r.prerequisites||'',action:'register',academicChecks:r.checks}));const req={id:'REQ-'+Date.now(),type:currentFormType,formTitle:def.title,studentName:d.name,studentCode:d.code,level:document.getElementById('ar-level').value,program:d.program,year:document.getElementById('ar-year').value,semester:document.getElementById('ar-semester').value,phone:d.phone,completedHours:d.completedHours,registeredHours:d.registeredHours,courses,studentNotes:[notes,`إجمالي الساعات المطلوبة: ${total}`,kind?`نوع زيادة العبء: ${kind}`:''].filter(Boolean).join('\n'),academicRequest:{kind,totalHours:total,gpa:d.gpa,completedHours:d.completedHours,registeredHours:d.registeredHours,eligibilityReview:(d.gpa===null||d.completedHours===null||d.registeredHours===null)?'needs_review':'review_required',prerequisitesReview:'needs_review',conflictReview:'needs_review',concurrencyReview:'needs_review',sectionStatusReview:'needs_review',studentDeclaration:true,submittedAt:now,advisorRecommendation:null,reviewNotes:[],executionDate:null},declarationAccepted:true,createdAt:now,status:'pending_advisor',currentStep:0,history:[{step:'submit',by:d.name||'الطالب',role:'student',action:'submit',note:notes,at:now}],advisorUsername:d.code?(currentUser.advisor||load('assignments',{})[d.code]||null):null};
-    try{if(window.DB&&DB.isOnline()){const res=await DB.createApplication(req);if(!res||!res.ok)throw new Error(res?.error||'تعذر حفظ الطلب على الخادم');await notifyRoute(req,`طلب جديد: ${req.formTitle} — ${req.studentName}`,{title:'طلب أكاديمي جديد',type:'info'});}else{const requests=load('requests',[]);requests.unshift(req);save('requests',requests);await notifyRoute(req,`طلب جديد: ${req.formTitle} — ${req.studentName}`,{title:'طلب أكاديمي جديد',type:'info'});}const root=document.getElementById('view-form-fill');root.innerHTML=`<div class="ad-success-card"><div class="ad-success-mark"><i class="fas fa-check"></i></div><div class="fw-extrabold">تم إرسال الطلب للمراجعة</div><p>تم حفظ طلبك وإرساله إلى مسار المراجعة. لم يتم تسجيل المقررات أو تغيير العبء أو المعدل الأكاديمي تلقائيًا.</p><div class="ad-reference"><small>الرقم المرجعي للطلب</small><strong>${arEsc(req.id)}</strong></div><div class="flex gap-2 justify-center flex-wrap"><button type="button" class="btn btn-primary" onclick="App.navigate('my-requests')">متابعة طلباتي</button><button type="button" class="btn btn-outline" onclick="App.navigate('forms-list')">العودة للنماذج</button></div></div>`;toast('تم تقديم الطلب بنجاح — '+req.id);}catch(err){console.error(err);toast(err.message||'حدث خطأ أثناء حفظ الطلب','err');if(btn){btn.disabled=false;btn.classList.remove('is-loading');}}
+    try{if(window.DB&&DB.isOnline()){const res=await DB.createApplication(req);if(!res||!res.ok)throw new Error(res?.error||'تعذر حفظ الطلب على الخادم');await notifyRoute(req,`طلب جديد: ${req.formTitle} — ${req.studentName}`,{title:'طلب أكاديمي جديد',type:'info'});}else{const requests=load('requests',[]);requests.unshift(req);save('requests',requests);await notifyRoute(req,`طلب جديد: ${req.formTitle} — ${req.studentName}`,{title:'طلب أكاديمي جديد',type:'info'});}const root=document.getElementById('view-form-fill');root.innerHTML=`<div class="ad-success-card"><div class="ad-success-mark"><i class="fas fa-check"></i></div><div class="fw-extrabold">تم إرسال الطلب للمراجعة</div><p>تم حفظ طلبك وإرساله إلى مسار المراجعة. لم يتم تسجيل المقررات أو تغيير العبء أو المعدل الأكاديمي تلقائيًا.</p><div class="ad-reference"><small>الرقم المرجعي للطلب</small><strong>${req.id}</strong></div><div class="flex gap-2 justify-center flex-wrap"><button type="button" class="btn btn-primary" onclick="App.navigate('my-requests')">متابعة طلباتي</button><button type="button" class="btn btn-outline" onclick="App.navigate('forms-list')">العودة للنماذج</button></div></div>`;toast('تم تقديم الطلب بنجاح — '+req.id);}catch(err){console.error(err);toast(err.message||'حدث خطأ أثناء حفظ الطلب','err');if(btn){btn.disabled=false;btn.classList.remove('is-loading');}}
   }
 
   function openForm(type) {
@@ -3612,9 +3648,25 @@ ${coverPage}${pages}
     });
   }
 
+  /* الامتداد والنوع يجب أن يتطابقا معاً (PDF أو صورة) */
+  const TRANSCRIPT_TYPES = {
+    '.pdf': ['application/pdf'],
+    '.png': ['image/png'],
+    '.jpg': ['image/jpeg'],
+    '.jpeg': ['image/jpeg']
+  };
+  function transcriptFileAllowed(file) {
+    const name = String(file.name || '').toLowerCase();
+    const dot = name.lastIndexOf('.');
+    const ext = dot >= 0 ? name.slice(dot) : '';
+    const allowedTypes = TRANSCRIPT_TYPES[ext];
+    return !!allowedTypes && allowedTypes.indexOf(String(file.type || '').toLowerCase()) >= 0;
+  }
+
   function onTranscript(e) {
     const file = e.target.files[0];
     if (!file) return;
+    if (!transcriptFileAllowed(file)) { toast('ارفع ملف PDF أو صورة PNG/JPG فقط', 'err'); e.target.value = ''; return; }
     if (file.size > 5 * 1024 * 1024) { toast('الحد 5 ميجا', 'err'); e.target.value = ''; return; }
     const reader = new FileReader();
     reader.onload = ev => {
@@ -3933,7 +3985,7 @@ ${coverPage}${pages}
     el.innerHTML = list.map(r => {
       const st = statusInfo(r);
       return `<div class="list-item" onclick="App.viewRequest('${r.id}','my-requests')">
-        <div><div class="fw-bold">${r.formTitle}</div>
+        <div><div class="fw-bold">${arEsc(r.formTitle)}</div>
         <div class="text-xs text-muted">${r.id} · ${new Date(r.createdAt).toLocaleString('ar-EG')}</div>
         ${progressHTML(r)}</div>
         <span class="badge ${st.cls}">${st.label}</span>
@@ -3980,7 +4032,7 @@ ${coverPage}${pages}
       return `<div style="border-right:3px solid ${h.action === 'reject' ? 'var(--danger)' : h.action === 'approve' || h.action === 'execute' ? 'var(--success)' : 'var(--blue)'};padding:.5rem .85rem;margin-bottom:.5rem">
         <div class="fw-bold text-sm">${h.by} <span class="text-muted fw-normal">(${ROLES[h.role] || h.role})</span></div>
         <div class="text-xs text-muted">${new Date(h.at).toLocaleString('ar-EG')} — ${act}</div>
-        ${h.note ? `<div class="text-sm mt-1" style="background:var(--gray-50);padding:.4rem .6rem;border-radius:6px">${h.note}</div>` : ''}
+        ${h.note ? `<div class="text-sm mt-1" style="background:var(--gray-50);padding:.4rem .6rem;border-radius:6px">${arEsc(h.note)}</div>` : ''}
       </div>`;
     }).join('');
 
@@ -3989,20 +4041,20 @@ ${coverPage}${pages}
       if (r.transcript.type && r.transcript.type.startsWith('image/'))
         transcript = `<img src="${r.transcript.data}" style="max-height:200px;border-radius:8px;border:1px solid var(--gray-200);margin-top:.4rem">`;
       else
-        transcript = `<a href="${r.transcript.data}" download="${r.transcript.name}" style="color:var(--blue)">تحميل: ${r.transcript.name}</a>`;
+        transcript = `<a href="${r.transcript.data}" download="${arEsc(r.transcript.name)}" style="color:var(--blue)">تحميل: ${arEsc(r.transcript.name)}</a>`;
     }
     const courses = (r.courses || []).map(c => `<tr><td>${c.code || ''}</td><td>${c.name || ''}</td><td>${c.hours || ''}</td></tr>`).join('');
 
     document.getElementById('request-detail-body').innerHTML = `
       <div class="flex justify-between items-center flex-wrap gap-2 mb-3">
-        <div><div class="h3">${r.formTitle}</div><div class="text-xs text-muted">${r.id} · ${new Date(r.createdAt).toLocaleString('ar-EG')}</div></div>
+        <div><div class="h3">${arEsc(r.formTitle)}</div><div class="text-xs text-muted">${r.id} · ${new Date(r.createdAt).toLocaleString('ar-EG')}</div></div>
         <span class="badge ${st.cls}">${st.label}</span>
       </div>
       ${progressHTML(r)}
       ${(r.skipped && r.skipped.length) ? `<div class="alert alert-info mt-3"><i class="fas fa-circle-info"></i> اعتمد ${arEsc(r.skipped[0].byLabel)} هذا الطلب مباشرة، فأُلغي المطلوب من: ${r.skipped.map(x => arEsc(wfLabel(S.workflow.findIndex(w => w.key === x.key)))).join('، ')}.</div>` : ''}
       <div class="grid-3 mt-3 text-sm">
-        <div><span class="text-muted">الطالب:</span> <b>${r.studentName}</b></div>
-        <div><span class="text-muted">الكود:</span> <b>${r.studentCode}</b></div>
+        <div><span class="text-muted">الطالب:</span> <b>${arEsc(r.studentName)}</b></div>
+        <div><span class="text-muted">الكود:</span> <b>${arEsc(r.studentCode)}</b></div>
         <div><span class="text-muted">المستوى:</span> <b>${r.level || '—'}</b></div>
         <div><span class="text-muted">البرنامج:</span> <b>${r.program || '—'}</b></div>
         <div><span class="text-muted">العام:</span> <b>${r.year || '—'}</b></div>
@@ -4114,8 +4166,8 @@ ${coverPage}${pages}
     el.innerHTML = list.map(r => {
       const st = statusInfo(r);
       return `<div class="list-item" onclick="App.viewRequest('${r.id}','staff-inbox')">
-        <div><div class="fw-bold">${r.formTitle}</div>
-        <div class="text-sm">${r.studentName} — ${r.studentCode}</div>
+        <div><div class="fw-bold">${arEsc(r.formTitle)}</div>
+        <div class="text-sm">${arEsc(r.studentName)} — ${arEsc(r.studentCode)}</div>
         <div class="text-xs text-muted">${new Date(r.createdAt).toLocaleString('ar-EG')}</div>
         ${progressHTML(r)}</div>
         <span class="badge ${st.cls}">${st.label}</span>
@@ -4216,7 +4268,7 @@ ${coverPage}${pages}
     document.getElementById('students-table').innerHTML = students.map(s => {
       const prog = S.programs.find(p => p.id === s.program);
       return `<tr>
-        <td>${s.name}</td><td>${s.code || s.username}</td><td>${s.level || '—'}</td>
+        <td>${arEsc(s.name)}</td><td>${s.code || s.username}</td><td>${s.level || '—'}</td>
         <td>${prog ? prog.nameAr : '—'}</td><td>${s.gpa == null || String(s.gpa).trim() === '' ? 'غير مسجل' : Number(s.gpa).toFixed(2)}</td>
       </tr>`;
     }).join('') || '<tr><td colspan="5" class="text-muted" style="text-align:center">لا يوجد طلاب</td></tr>';
@@ -4240,7 +4292,7 @@ ${coverPage}${pages}
       ? results.map(s => {
         const gpaInfo = s.grades ? calcGPA(s.grades) : { gpa: s.gpa || 0 };
         return `<div class="card mb-2"><div class="card-body">
-          <div class="fw-bold">${s.name}</div>
+          <div class="fw-bold">${arEsc(s.name)}</div>
           <div class="text-sm text-muted">${s.code || s.username} · ${s.level || ''} · معدل ${gpaInfo.gpa}</div>
         </div></div>`;
       }).join('')
@@ -4256,7 +4308,7 @@ ${coverPage}${pages}
     document.getElementById('periods-list').innerHTML = S.formTypes.map(f => {
       const on = periods[f.id] !== false;
       return `<div class="list-item" style="cursor:default">
-        <div class="fw-bold text-sm">${f.nameAr}</div>
+        <div class="fw-bold text-sm">${arEsc(f.nameAr)}</div>
         <button class="btn btn-sm ${on ? 'btn-success' : 'btn-danger'}" onclick="App.togglePeriod('${f.id}')">
           ${on ? 'مفتوح' : 'مغلق'}
         </button>
@@ -4281,7 +4333,7 @@ ${coverPage}${pages}
   function renderAssignments() {
     const advisors = load('users', []).filter(u => u.role === 'advisor');
     document.getElementById('assign-adv').innerHTML = advisors.map(a =>
-      `<option value="${a.username}">${a.name}</option>`
+      `<option value="${arEsc(a.username)}">${arEsc(a.name)}</option>`
     ).join('');
     const assignments = load('assignments', {});
     const users = load('users', []);
@@ -4338,7 +4390,7 @@ ${coverPage}${pages}
       if (window.DB && DB.isOnline()) users = await DB.listUsers();
       else users = load('users', []);
     } catch (e) { users = load('users', []); }
-    const roleOpts = loadRoles().map(r => `<option value="${r.id}">${r.nameAr}</option>`).join('');
+    const roleOpts = loadRoles().map(r => `<option value="${r.id}">${arEsc(r.nameAr)}</option>`).join('');
     const view = document.getElementById('view-users-mgmt');
     if (view && !document.getElementById('users-toolbar')) {
       const bar = document.createElement('div');
@@ -4350,7 +4402,7 @@ ${coverPage}${pages}
         <div class="grid-3">
           <div class="form-group"><label for="nu-name">الاسم بالكامل</label><input class="form-control" id="nu-name" required placeholder="اسم المستخدم"></div>
           <div class="form-group"><label for="nu-user">اسم المستخدم</label><input class="form-control" id="nu-user" required autocomplete="off" placeholder="اسم الدخول"></div>
-          <div class="form-group"><label for="nu-pass">كلمة المرور</label><input class="form-control" id="nu-pass" type="password" required minlength="4" autocomplete="new-password" placeholder="4 أحرف على الأقل"></div>
+          <div class="form-group"><label for="nu-pass">كلمة المرور</label><input class="form-control" id="nu-pass" type="password" required minlength="8" autocomplete="new-password" placeholder="8 أحرف على الأقل" aria-describedby="nu-pass-hint"><div id="nu-pass-hint" class="form-hint">يجب ألا تقل كلمة المرور عن 8 أحرف.</div></div>
           <div class="form-group"><label for="nu-role">الدور</label><select class="form-control" id="nu-role">${roleOpts}</select></div>
           <div class="form-group"><label for="nu-code">الكود / المعرف الأكاديمي <span class="text-muted">(اختياري)</span></label><input class="form-control" id="nu-code" autocomplete="off" placeholder="للطالب عند الحاجة"></div>
           <div class="form-group"><label for="nu-phone">رقم الهاتف <span class="text-muted">(اختياري)</span></label><input class="form-control" id="nu-phone" type="tel" inputmode="tel" placeholder="01xxxxxxxxx"></div>
@@ -4365,7 +4417,7 @@ ${coverPage}${pages}
     if (t) t.innerHTML = users.map(u =>
       `<tr>
         <td>${u.name || '—'}</td>
-        <td>${u.username}</td>
+        <td>${arEsc(u.username)}</td>
         <td><span class="badge badge-blue">${roleName(u.role)}</span></td>
         <td>${u.code || '—'}</td>
         <td>${u.phone || '—'}</td>
@@ -4382,7 +4434,7 @@ ${coverPage}${pages}
     const code = (document.getElementById('nu-code')?.value || '').trim();
     const phone = (document.getElementById('nu-phone')?.value || '').trim();
     if (!name || !username || !password || !role) return toast('أكمل الاسم واسم المستخدم وكلمة المرور والدور', 'err');
-    if (password.length < 4) return toast('كلمة المرور يجب أن تكون 4 أحرف على الأقل', 'err');
+    if (password.length < 8) return toast('كلمة المرور يجب أن تكون 8 أحرف على الأقل', 'err');
     if (!/^[^\s]+$/.test(username)) return toast('اسم المستخدم لا يجب أن يحتوي على مسافات', 'err');
     if (window.DB && DB.isOnline()) {
       const res = await DB.createUser({ username, password, role, name, code: code || (role === 'student' ? username : undefined), phone });
@@ -4393,7 +4445,7 @@ ${coverPage}${pages}
     }
     const users = load('users', []);
     if (users.some(u => u.username === username)) return toast('اسم المستخدم موجود', 'err');
-    users.push({ username, password, role, name, code: code || (role === 'student' ? username : undefined), phone, is_active: true, createdAt: new Date().toISOString() });
+    users.push({ username, password_hash: await FOSSecurity.hashPassword(password), role, name, code: code || (role === 'student' ? username : undefined), phone, is_active: true, createdAt: new Date().toISOString() });
     save('users', users);
     toast('تم إنشاء المستخدم (محلي)');
     renderUsersMgmt();
@@ -4406,8 +4458,8 @@ ${coverPage}${pages}
       return `<label class="list-item" style="cursor:pointer">
         <div class="flex items-center gap-2">
           <input type="checkbox" class="exp-cb" value="${r.id}">
-          <div><div class="fw-bold text-sm">${r.studentName} — ${r.formTitle}</div>
-          <div class="text-xs text-muted">${r.studentCode}</div></div>
+          <div><div class="fw-bold text-sm">${arEsc(r.studentName)} — ${arEsc(r.formTitle)}</div>
+          <div class="text-xs text-muted">${arEsc(r.studentCode)}</div></div>
         </div>
         <span class="badge ${st.cls}">${st.label}</span>
       </label>`;
@@ -4475,7 +4527,7 @@ ${coverPage}${pages}
         `<div class="hist-line"><span class="hist-who">${h.by || ''} (${h.role || ''})</span>
          <span class="hist-act">${h.action === 'approve' ? 'اعتماد' : h.action === 'reject' ? 'رفض' : h.action === 'submit' ? 'تقديم' : h.action || ''}</span>
          <span class="hist-at">${h.at ? new Date(h.at).toLocaleString('ar-EG') : ''}</span>
-         ${h.note ? `<div class="hist-note">${h.note}</div>` : ''}</div>`
+         ${h.note ? `<div class="hist-note">${arEsc(h.note)}</div>` : ''}</div>`
       ).join('');
 
       body += `
@@ -4623,7 +4675,7 @@ ${coverPage}${pages}
 
 
     function renderServices() {
-    const zad = (S.faculty && S.faculty.zadUrl) || 'http://zadsci.sohag-univ.edu.eg/Zad.aspx';
+    const zad = (S.faculty && S.faculty.zadUrl) || 'https://zadsci.sohag-univ.edu.eg/Zad.aspx';
     document.getElementById('services-body').innerHTML = `
       <div class="grid-3">
         <a class="card" href="${zad}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">
@@ -4669,7 +4721,7 @@ ${coverPage}${pages}
       return `<div class="notif-item ${n.read ? '' : 'unread'}">
         <div class="n-ico ${ico}"><i class="fas ${icon}"></i></div>
         <div style="flex:1">
-          <div class="n-text">${n.title && n.title !== 'إشعار جديد' ? '<b>'+n.title+':</b> ' : ''}${n.text}</div>
+          <div class="n-text">${n.title && n.title !== 'إشعار جديد' ? '<b>'+n.title+':</b> ' : ''}${arEsc(n.text)}</div>
           <div class="n-time">${n.at ? new Date(n.at).toLocaleString('ar-EG') : ''}</div>
         </div>
       </div>`;
@@ -4683,26 +4735,22 @@ ${coverPage}${pages}
     const nw = document.getElementById('pwd-new').value;
     const conf = document.getElementById('pwd-conf').value;
     if (!cur || !nw || !conf) return toast('أكمل جميع حقول كلمة المرور', 'err');
-    if (nw.length < 4) return toast('كلمة المرور 4 أحرف على الأقل', 'err');
+    if (nw.length < 8) return toast('كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل', 'err');
     if (nw !== conf) { document.getElementById('pwd-conf')?.setCustomValidity('كلمتا المرور غير متطابقتين'); document.getElementById('pwd-conf')?.reportValidity(); return toast('تأكيد كلمة المرور غير متطابق', 'err'); }
     document.getElementById('pwd-conf')?.setCustomValidity('');
-    let okCur = false;
     if (window.DB && DB.isOnline()) {
-      okCur = await DB.verifyPassword(currentUser.username, cur);
-    } else {
-      const users = load('users', []);
-      const row = users.find(u => u.username === currentUser.username || u.code === currentUser.code);
-      okCur = !!(row && row.password === cur);
-    }
-    if (!okCur) return toast('كلمة المرور الحالية خاطئة', 'err');
-    if (window.DB && DB.isOnline()) {
-      const res = await DB.changePassword(currentUser.username, nw);
-      if (!res.ok) return toast(res.error || 'فشل التغيير', 'err');
+      const res = await DB.changePassword(currentUser.username, cur, nw);
+      if (!res || !res.ok) return toast((res && res.error) || 'كلمة المرور الحالية خاطئة أو تعذر التغيير', 'err');
     } else {
       const users = load('users', []);
       const idx = users.findIndex(u => u.username === currentUser.username || u.code === currentUser.code);
       if (idx < 0) return toast('المستخدم غير موجود محلياً', 'err');
-      users[idx].password = nw;
+      const row = users[idx];
+      const check = await FOSSecurity.verifyPassword(cur, row.password_hash || row.password);
+      if (!check.ok) return toast('كلمة المرور الحالية خاطئة', 'err');
+      row.password_hash = await FOSSecurity.hashPassword(nw);
+      delete row.password;
+      delete row.needs_setup;
       save('users', users);
     }
     /* لا نخزّن كلمة المرور في الجلسة */
@@ -4738,7 +4786,6 @@ ${coverPage}${pages}
   // ===== Init =====
   if (window.DB) {
     const ok = DB.init();
-    console.log(ok ? 'Supabase متصل' : 'وضع محلي/غير متصل');
   }
   initDB();
   if (window.FOS_MODE === 'local') ensureLocalDemoUsers();
@@ -4778,7 +4825,7 @@ ${coverPage}${pages}
             <div class="card-body">
               <div class="flex justify-between items-start mb-2">
                 <div>
-                  <div class="fw-extrabold">${r.nameAr}</div>
+                  <div class="fw-extrabold">${arEsc(r.nameAr)}</div>
                   <div class="text-xs text-muted">المعرّف: <code>${r.id}</code>${r.system ? ' · نظامي' : ''}</div>
                 </div>
                 <span class="badge" style="background:${r.color || '#64748b'}20;color:${r.color || '#64748b'}">${(r.pages||[]).length} صفحة</span>

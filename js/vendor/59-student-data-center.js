@@ -338,7 +338,7 @@
         const result = await DB.importStudents(state.report.valid.map(item => ({ ...item.row, _line: item.line })), state.fileName);
         (result.rejected || []).forEach(item => failures.push({ line: item.line || '—', code: item.code || '—', error: (item.errors || []).join('؛ ') }));
         for (let i = 0; i < Number(result.updated || 0); i++) success.push(true);
-      } catch (error) { failures.push({ line: '—', code: '—', error: error.message || String(error) }); }
+      } catch (error) { failures.push({ line: '—', code: '—', error: 'تعذر حفظ البيانات في الخدمة المركزية الآن، حاول مرة أخرى لاحقاً' }); }
       const target = document.getElementById('academic-import-results');
       if (target) target.innerHTML = `<div class="academic-import-result-summary"><div><b>${success.length}</b><span>تم تحديثها مركزيًا</span></div><div><b>${failures.length}</b><span>مرفوضة</span></div></div>${failures.length?`<div class="academic-import-errors"><b>تفاصيل الرفض</b><ul>${failures.slice(0,100).map(f=>`<li>السطر ${f.line} · ${esc(f.code)}: ${esc(f.error)}</li>`).join('')}</ul></div>`:'<div class="alert alert-success">اكتمل الاستيراد المركزي وحُفظت لقطات السجلات السابقة.</div>'}<p class="academic-import-note">لم تُنشأ حسابات دخول جديدة، ولم تُقبل السجلات غير الموجودة في السجل المركزي.</p><button class="btn btn-outline btn-sm" type="button" onclick="StudentDataCenter.renderImportsCenter()">استيراد ملف آخر</button>`;
       if (button) button.disabled = false;

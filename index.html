@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="المنصة الرقمية لكلية العلوم - جامعة سوهاج: خدمات الإرشاد الأكاديمي والطلبات والخطط الدراسية. نسخة تجريبية." />
   <title>المنصة الرقمية | كلية العلوم — جامعة سوهاج</title>
   <link rel="icon" href="assets/2-favicon.ico?v=2" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="assets/10-favicon-32.png?v=2" />
@@ -31,6 +32,7 @@
   <link rel="stylesheet" href="css/26-glass.css?v=12" />
 </head>
 <body>
+  <a class="skip-link" href="#main-content">تخطي إلى المحتوى الرئيسي</a>
   <div id="toast" class="toast"></div>
 
   <!-- ========== LANDING ========== -->
@@ -108,13 +110,13 @@
             </div>
             <form id="login-form">
               <div class="form-group">
-                <label>اسم المستخدم</label>
+                <label for="login-user">اسم المستخدم</label>
                 <div class="input-icon"><i class="fas fa-user"></i>
                   <input class="form-control" id="login-user" required placeholder="اسم المستخدم" autocomplete="username" />
                 </div>
               </div>
               <div class="form-group">
-                <label>كلمة المرور</label>
+                <label for="login-pass">كلمة المرور</label>
                 <div class="input-icon"><i class="fas fa-lock"></i>
                   <input class="form-control" id="login-pass" type="password" required placeholder="أدخل كلمة المرور" autocomplete="current-password" />
                 </div>
@@ -122,15 +124,16 @@
               <button type="submit" class="btn btn-primary btn-block btn-login-main"><i class="fas fa-sign-in-alt"></i> دخول</button>
             
             </form>
-            <div id="local-demo-note" class="local-demo-note hidden" role="note">نسخة العرض الحالية تتيح حساب مدير النظام التجريبي فقط. إنشاء حسابات الطلاب والعميد يتطلب ربط المصادقة الرسمية.</div>
+            <div id="local-demo-note" class="local-demo-note hidden" role="note">نسخة عرض محلية: يمكن تسجيل طالب تجريبي على هذا الجهاز فقط، ولا توجد حسابات حقيقية. حساب المدير تُحدد كلمة مروره عند أول دخول.</div>
             <form id="register-form" class="hidden">
-              <div class="form-group"><label>الاسم بالكامل</label><input class="form-control" id="reg-name" required placeholder="الاسم رباعي" autocomplete="name" /></div>
-              <div class="form-group"><label>كود الطالب</label><input class="form-control" id="reg-code" required placeholder="أدخل كود الطالب" inputmode="numeric" pattern="[0-9]+" autocomplete="off" /></div>
-              <div class="form-group password-strength-group"><label for="reg-password">كلمة المرور</label><input class="form-control" id="reg-password" type="password" required minlength="4" placeholder="أنشئ كلمة مرور قوية" autocomplete="new-password" aria-describedby="password-strength-text" />
+              <div class="form-group"><label for="reg-name">الاسم بالكامل</label><input class="form-control" id="reg-name" required placeholder="الاسم الرباعي" autocomplete="name" /></div>
+              <div class="form-group"><label for="reg-code">كود الطالب</label><input class="form-control" id="reg-code" required placeholder="أدخل كود الطالب" inputmode="numeric" pattern="[0-9]+" autocomplete="off" /></div>
+              <div class="form-group password-strength-group"><label for="reg-password">كلمة المرور</label><input class="form-control" id="reg-password" type="password" required minlength="8" placeholder="8 أحرف على الأقل" autocomplete="new-password" aria-describedby="password-strength-text reg-password-hint" />
+                <div id="reg-password-hint" class="form-hint">كلمة المرور يجب ألا تقل عن 8 أحرف، ويُفضل أن تجمع بين حروف وأرقام.</div>
                 <div class="password-strength" aria-live="polite"><div class="password-strength-track"><span id="password-strength-bar"></span></div><div class="password-strength-meta"><span id="password-strength-text"></span><span id="password-strength-percent"></span></div></div>
               </div>
-              <div class="form-group password-confirm-group"><label for="reg-password-confirm">تأكيد كلمة المرور</label><input class="form-control" id="reg-password-confirm" type="password" required minlength="4" placeholder="أعد كتابة كلمة المرور" autocomplete="new-password" aria-describedby="password-match-text" /><div id="password-match-text" class="password-match-text" aria-live="polite"></div></div>
-              <div class="form-group"><label>رقم الهاتف</label><input class="form-control" id="reg-phone" required placeholder="01xxxxxxxxx" pattern="01[0-9]{9}" maxlength="11" inputmode="numeric" /></div>
+              <div class="form-group password-confirm-group"><label for="reg-password-confirm">تأكيد كلمة المرور</label><input class="form-control" id="reg-password-confirm" type="password" required minlength="8" placeholder="أعد كتابة كلمة المرور" autocomplete="new-password" aria-describedby="password-match-text" /><div id="password-match-text" class="password-match-text" aria-live="polite"></div></div>
+              <div class="form-group"><label for="reg-phone">رقم الهاتف</label><input class="form-control" id="reg-phone" required placeholder="01xxxxxxxxx" pattern="01[0-9]{9}" maxlength="11" inputmode="numeric" /></div>
               <button type="submit" class="btn btn-teal btn-block btn-login-main">إنشاء حساب</button>
             </form>
           </div>
@@ -198,7 +201,7 @@
           </div>
         </header>
 
-        <main class="content">
+        <main class="content" id="main-content" tabindex="-1">
           <div id="app-environment-notice" class="environment-notice" role="status" hidden></div>
           <!-- System Administrator Hub -->
           <div id="view-admin-dashboard" class="view hidden">
@@ -552,6 +555,7 @@
     window.SUPABASE_ANON_KEY = '';
     window.FOS_SHOW_ENVIRONMENT_STATUS = false;
   </script>
+  <script src="js/vendor/29-security.js"></script>
   <script src="js/vendor/37-supabase-config.js"></script>
   <script src="js/vendor/28-db.js"></script>
   <script src="js/vendor/27-backend-db.js"></script>
@@ -574,6 +578,7 @@
   <script src="js/vendor/64-advising-ext.js?v=1"></script>
   <script src="js/vendor/65-advising-ext2.js?v=3"></script>
   <script src="js/vendor/41-ui-enhancements.js"></script>
+  <script src="js/vendor/66-accessibility.js"></script>
 </body>
 </html>
 

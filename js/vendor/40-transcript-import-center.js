@@ -269,7 +269,7 @@
         if (result) result.innerHTML = `<div class="alert alert-success"><i class="fas fa-check-circle"></i> تم دمج السجل محليًا للطالب <b>${esc(saved.key)}</b>. هذا الوضع لا يزامن قاعدة البيانات المركزية.</div>`;
       }
     } catch (error) {
-      if (result) result.innerHTML = `<div class="alert alert-danger">تعذر حفظ السجل: ${esc(error.message)}</div>`;
+      if (result) result.innerHTML = `<div class="alert alert-danger">تعذر حفظ السجل في الخدمة المركزية الآن، حاول مرة أخرى لاحقاً.</div>`;
     }
   }
 
