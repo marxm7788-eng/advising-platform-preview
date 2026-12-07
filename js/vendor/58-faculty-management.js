@@ -14,9 +14,13 @@
   async function ensureSeed() {
     if (window.FOS_BACKEND_URL && window.DB?.isOnline?.()) {
       try {
+        if (typeof DB.listFaculty !== 'function') throw new Error('unavailable');
         const remote = await DB.listFaculty();
         return remote.map(r => ({ ...r, id: r.id, department: r.department, accountUsername: r.account_username, accountStatus: r.account_username ? 'active' : 'no_account', advisorActive: !!r.account_username }));
-      } catch (_) { return []; }
+      } catch (_) {
+        window.__facultyNotice = 'قائمة أعضاء هيئة التدريس المركزية غير متاحة الآن، والعرض يعتمد على البيانات المحلية.';
+        return [];
+      }
     }
     const current = read();
     if (current.length) return current;
@@ -69,11 +73,12 @@
     const password = document.getElementById('faculty-initial-password')?.value || '';
     if (password.length < (window.FOS_BACKEND_URL ? 10 : 4)) return alert(window.FOS_BACKEND_URL ? 'اكتب كلمة مرور قوية من 10 أحرف على الأقل.' : 'اكتب كلمة مرور أولية من 4 أحرف على الأقل.');
     if (window.FOS_BACKEND_URL) {
+      if (typeof DB.createFacultyAccount !== 'function') return alert('إنشاء الحساب المركزي غير متاح في هذه النسخة.');
       try {
         const result = await DB.createFacultyAccount(member.id, password, `advisor_${member.id}`);
         alert(`تم إنشاء الحساب المركزي بنجاح.\nاسم المستخدم: ${result.user.username}`);
         render(root, await ensureSeed());
-      } catch (error) { alert(error.message || 'تعذر إنشاء الحساب المركزي'); }
+      } catch (error) { alert('تعذر إنشاء الحساب المركزي الآن، حاول مرة أخرى لاحقاً.'); }
       return;
     }
     const usersKey = 'fos_v2_users';
