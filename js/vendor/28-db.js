@@ -28,25 +28,42 @@
     return true;
   }
 
+  /** يبحث عن حساب نشط بكل حقل على حدة (بدون تركيب نص الاستعلام من المدخلات) */
+  async function findActiveProfile(identifier) {
+    const fields = ['username', 'student_code'];
+    for (const field of fields) {
+      const { data, error } = await client
+        .from('profiles')
+        .select('*')
+        .eq(field, String(identifier))
+        .eq('is_active', true)
+        .maybeSingle();
+      if (error) { console.error('profile lookup failed'); return null; }
+      if (data) return data;
+    }
+    return null;
+  }
+
   async function login(username, password) {
     if (!online) return null;
-    const { data, error } = await client
-      .from('profiles')
-      .select('*')
-      .or(`username.eq.${username},student_code.eq.${username}`)
-      .eq('password_hash', password)
-      .eq('is_active', true)
-      .maybeSingle();
-    if (error) { console.error(error); return null; }
-    if (!data) return null;
-    return mapProfile(data);
+    const row = await findActiveProfile(username);
+    if (!row) return null;
+    const check = await window.FOSSecurity.verifyPassword(password, row.password_hash);
+    if (!check.ok) return null;
+    if (check.needsUpgrade) {
+      /* كلمة مرور نصية قديمة: تُستبدل بتجزئة بعد دخول ناجح */
+      const hash = await window.FOSSecurity.hashPassword(password);
+      await client.from('profiles').update({ password_hash: hash }).eq('id', row.id);
+      row.password_hash = hash;
+    }
+    return mapProfile(row);
   }
 
   async function registerStudent(payload) {
     if (!online) return { ok: false, error: 'offline' };
     const row = {
       username: payload.code,
-      password_hash: payload.password,
+      password_hash: await window.FOSSecurity.hashPassword(payload.password),
       full_name: payload.name,
       role: 'student',
       student_code: payload.code,
@@ -87,15 +104,10 @@
   async function verifyPassword(username, password) {
     if (!online || !client) return false;
     try {
-      const { data, error } = await client
-        .from('profiles')
-        .select('id')
-        .or(`username.eq.${username},student_code.eq.${username}`)
-        .eq('password_hash', password)
-        .eq('is_active', true)
-        .maybeSingle();
-      if (error) return false;
-      return !!data;
+      const row = await findActiveProfile(username);
+      if (!row) return false;
+      const check = await window.FOSSecurity.verifyPassword(password, row.password_hash);
+      return check.ok;
     } catch (e) {
       return false;
     }
@@ -105,7 +117,7 @@
     if (!online) return { ok: false, error: 'offline' };
     const row = {
       username: payload.username,
-      password_hash: payload.password,
+      password_hash: await window.FOSSecurity.hashPassword(payload.password),
       full_name: payload.name,
       role: payload.role || 'student',
       student_code: payload.code || (payload.role === 'student' ? payload.username : null),
@@ -378,10 +390,13 @@
     await client.from('site_content').upsert(rows);
   }
 
-  async function changePassword(username, newPass) {
-    if (!online) return { ok: false };
-    const { error } = await client.from('profiles').update({ password_hash: newPass }).eq('username', username);
-    return { ok: !error, error: error?.message };
+  async function changePassword(username, currentPassword, newPass) {
+    if (!online) return { ok: false, error: 'الخدمة غير متاحة الآن' };
+    const current = await verifyPassword(username, currentPassword);
+    if (!current) return { ok: false, error: 'كلمة المرور الحالية غير صحيحة' };
+    const hash = await window.FOSSecurity.hashPassword(newPass);
+    const { error } = await client.from('profiles').update({ password_hash: hash }).eq('username', username);
+    return { ok: !error, error: error ? 'تعذر تغيير كلمة المرور، حاول مرة أخرى' : undefined };
   }
 
   window.DB = {

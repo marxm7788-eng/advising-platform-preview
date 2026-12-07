@@ -733,7 +733,7 @@
           name: row.full_name,
           email: row.email,
           username: row.employee_code || String(row.email).split('@')[0],
-          password: 'ChangeMe_' + Math.random().toString(36).slice(2, 8),
+          password: 'ChangeMe_' + Array.from(crypto.getRandomValues(new Uint32Array(3))).map(function (n) { return n.toString(36); }).join('').slice(0, 10),
           roleCode: String(row.role).trim(),
           scopeType: row.scope || 'college'
         });
